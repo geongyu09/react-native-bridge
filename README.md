@@ -582,6 +582,150 @@ Strict mode는 응답이 없을 때의 동작을 제어합니다.
 />
 ```
 
+## 디버깅 / 통신 관찰 (Inspector)
+
+개발 중 브리지가 **언제·어느 방향으로·무엇을** 주고받는지, 요청↔응답이 얼마나 걸리는지(RTT), 무엇이 응답 없이 타임아웃되는지를 관찰할 수 있습니다.
+
+- **런타임 토글**: `enableBridgeDebug()` 한 줄로 켜고 `disableBridgeDebug()`로 끕니다. 프로덕션 빌드를 강제로 바꾸지 않습니다.
+- **평상시 오버헤드 0**: 구독자가 하나도 없으면 계측 지점은 즉시 반환합니다. 관찰을 켜지 않으면 성능에 영향이 없습니다.
+- **통신을 깨지 않음**: 관찰 로직의 예외는 격리되어 브리지 통신에 영향을 주지 않습니다.
+- **Native/Web 대칭**: 동일한 API가 양쪽 엔트리에서 export됩니다. 각 side는 자신의 송신(out)과 수신(in)을 모두 관찰하므로, 한쪽 로그만으로도 대화 전체를 재구성할 수 있습니다.
+
+```typescript
+// Native (React Native)
+import { enableBridgeDebug } from '@geongyu/react-native-bridge/native';
+
+// Web (Next.js 등)
+import { enableBridgeDebug } from '@geongyu/react-native-bridge/web';
+```
+
+### 콘솔 로깅 — `enableBridgeDebug()` / `disableBridgeDebug()`
+
+가장 간단한 사용법입니다. 개발 빌드에서만 켜세요.
+
+```typescript
+// Native (React Native)
+if (__DEV__) {
+  enableBridgeDebug();
+}
+
+// Web (Next.js 등)
+if (process.env.NODE_ENV !== 'production') {
+  enableBridgeDebug();
+}
+
+// 끄기
+disableBridgeDebug();
+```
+
+콘솔에 방향(→ 송신 / ← 수신)·종류(kind)·RTT·body가 출력됩니다:
+
+```
+→ [web] handshake:syn #a1b2
+← [web] handshake:syn-ack #s3c4 (rtt 12ms)
+→ [web] handshake:ack #b5d6
+→ [web] request #c7e8 { type: 'getLocation' }
+← [web] response #r9f0 (rtt 34ms) { lat: 37.5, lng: 127 }
+→ [web] request:timeout #d1a2 (rtt 1000ms) { type: 'openCamera' }   ← 무응답 감지
+```
+
+### 옵션 — 커스텀 싱크 / body 마스킹 / 타임아웃
+
+`enableBridgeDebug(options)`로 세부 동작을 조절합니다.
+
+```typescript
+interface BridgeDebugOptions {
+  // 콘솔 대신 원하는 싱크로 이벤트 전달
+  logger?: (event: BridgeEvent) => void;
+  // 민감한 body를 로깅 전에 마스킹
+  redactBody?: (body: unknown, event: BridgeEvent) => unknown;
+  // 응답이 오지 않는 요청을 감지할 시간(ms). 0이면 비활성화. 기본 1000
+  timeoutMs?: number;
+}
+```
+
+**커스텀 싱크** — 콘솔 대신 인앱 패널·파일·원격 등 원하는 곳으로 이벤트를 보냅니다.
+
+```typescript
+enableBridgeDebug({
+  logger: (event) => {
+    myLogBuffer.push(event);
+  },
+});
+```
+
+**body 마스킹** — 토큰·개인정보 등 민감 필드를 로깅 전에 가립니다.
+
+```typescript
+enableBridgeDebug({
+  redactBody: (body) => {
+    if (body && typeof body === 'object' && 'token' in body) {
+      return { ...body, token: '***' };
+    }
+    return body;
+  },
+});
+```
+
+**타임아웃 감지** — 지정 시간 내 응답이 없으면 `request:timeout` 이벤트가 발화합니다.
+
+```typescript
+enableBridgeDebug({ timeoutMs: 3000 }); // 3초 내 무응답이면 경고
+enableBridgeDebug({ timeoutMs: 0 });    // 타임아웃 감지 비활성화
+```
+
+### 저수준 이벤트 구독 — `onBridgeEvent()`
+
+콘솔 없이 이벤트만 직접 구독합니다. 성능 메트릭 수집, 에러 리포팅, 인앱 오버레이/외부 devtools 같은 커스텀 도구의 기반입니다. 반환값을 호출하면 구독을 해제합니다.
+
+```typescript
+import { onBridgeEvent } from '@geongyu/react-native-bridge/web';
+
+const unsubscribe = onBridgeEvent((event) => {
+  // 응답 왕복시간을 메트릭으로
+  if (event.kind === 'response' && event.rttMs != null) {
+    metrics.timing('bridge.rtt', event.rttMs);
+  }
+
+  // 무응답 타임아웃을 에러로 리포팅
+  if (event.kind === 'request:timeout') {
+    reportError(`Bridge timeout: ${event.id}`, event.body);
+  }
+});
+
+// 정리 (예: useEffect의 cleanup)
+unsubscribe();
+```
+
+> `enableBridgeDebug`와 `onBridgeEvent`는 독립적입니다. 콘솔 로깅을 켜지 않아도 `onBridgeEvent`만으로 이벤트를 받을 수 있고, 함께 써도 됩니다. 구독자가 하나라도 있으면 관찰이 활성화됩니다.
+
+### BridgeEvent 모델
+
+구독 콜백과 커스텀 `logger`가 받는 이벤트 형태입니다. 원시 와이어 포맷(`{ _id, ack, flag, body }`)을 요청↔응답 상관으로 승격해 의미 있는 이벤트로 만든 것입니다.
+
+```typescript
+interface BridgeEvent {
+  side: 'native' | 'web';    // 이 이벤트를 관찰한 주체 (엔트리에 따라 고정)
+  direction: 'out' | 'in';   // out=이 쪽에서 보냄, in=이 쪽에서 받음
+  kind: BridgeEventKind;     // 아래 표 참조
+  id: string;                // 메시지 고유 id (_id)
+  ack: string | null;        // 응답 대상 요청의 _id (요청이면 null)
+  syn: 0 | 1;                // 핸드셰이크 SYN 플래그
+  body?: unknown;            // 실제 페이로드
+  at: number;                // 타임스탬프(ms)
+  rttMs?: number;            // 응답/타임아웃에만: 대응 요청 이후 경과 시간(ms)
+  raw: WebviewBridgeMessage; // 원본 메시지 전체
+}
+```
+
+| `kind` | 의미 |
+| --- | --- |
+| `handshake:syn` / `handshake:syn-ack` / `handshake:ack` | 3-way Handshake의 각 단계 |
+| `request` | 요청 전송/수신 |
+| `response` | 요청에 대한 응답 (`rttMs` 포함) |
+| `request:timeout` | `timeoutMs` 내 응답이 오지 않은 요청 (`rttMs`는 `timeoutMs`값) |
+| `unknown` | 분류할 수 없는 메시지 |
+
 ## 문제 해결
 
 ### 메시지가 전달되지 않아요
