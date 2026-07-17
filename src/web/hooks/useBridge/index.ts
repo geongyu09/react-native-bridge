@@ -1,8 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
 import BRIDGE from "../../constants";
 import getBridge from "../../core";
+import useHandshake, { type UseHandshakeOptions } from "../useHandshake";
 
 interface RequestProps<ReqBody = unknown, ResBody = unknown> {
   requestMessage: ReqBody;
@@ -10,43 +10,11 @@ interface RequestProps<ReqBody = unknown, ResBody = unknown> {
   onErrorCallback?: (error: Error) => void;
 }
 
-const useBridge = <ReqBody = unknown, ResBody = unknown>() => {
+const useBridge = <ReqBody = unknown, ResBody = unknown>(
+  options: UseHandshakeOptions = {},
+) => {
   const Bridge = getBridge();
-  const [isReady, setIsReady] = useState(false);
-
-  const sendHandshakeSynMessage = useCallback(() => {
-    if (isReady) return;
-    Bridge.createMessage({
-      syn: BRIDGE.SET,
-      ack: null,
-    }).send((message) => {
-      const {
-        _id,
-        ack,
-        flag: { syn },
-      } = message;
-      {
-        if (syn !== BRIDGE.SET)
-          throw new Error(
-            "웹뷰 핸드쉐이크 메시지의 syn 값이 올바르지 않습니다. syn 값은 1이어야 합니다."
-          );
-        if (ack === null)
-          throw new Error(
-            "웹뷰 핸드쉐이크 메시지의 ack 값이 null입니다. 올바른 ack 값을 포함해야 합니다."
-          );
-      }
-      setIsReady(true);
-
-      Bridge.createMessage({
-        ack: _id,
-        syn: BRIDGE.RESET,
-      }).send();
-    });
-  }, [Bridge, isReady]);
-
-  useEffect(() => {
-    sendHandshakeSynMessage();
-  }, [sendHandshakeSynMessage]);
+  const { isReady } = useHandshake(options);
 
   const request = ({
     requestMessage,
@@ -72,7 +40,7 @@ const useBridge = <ReqBody = unknown, ResBody = unknown>() => {
     }
   };
 
-  return { request };
+  return { request, isReady };
 };
 
 export default useBridge;

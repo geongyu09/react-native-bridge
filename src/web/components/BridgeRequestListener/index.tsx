@@ -1,14 +1,16 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect } from "react";
 
 import BRIDGE from "../../constants";
 import getBridge from "../../core";
 import type { WebviewBridgeMessage } from "../../types";
 import Message from "../../core/Message";
 import { inspector } from "../../debug/inspector";
+import useHandshake, { type UseHandshakeOptions } from "../../hooks/useHandshake";
 
-interface BridgeProps<RequestMessage, ResponseMessage> {
+interface BridgeProps<RequestMessage, ResponseMessage>
+  extends UseHandshakeOptions {
   strictMode?: boolean;
   onRequest: (reqMessage: RequestMessage) => ResponseMessage;
   requestValidator?: (reqMessage?: RequestMessage) => boolean;
@@ -18,38 +20,16 @@ export default function BridgeRequestListener<RequestType, ResponseType>({
   strictMode = false,
   onRequest,
   requestValidator,
+  handshakeInterval,
+  maxHandshakeRetry,
+  onHandshakeError,
 }: BridgeProps<RequestType, ResponseType>) {
   const Bridge = getBridge();
-  const [isReady, setIsReady] = useState(false);
-  const sendHandshakeSynMessage = useCallback(() => {
-    if (isReady) return;
-    Bridge.createMessage({
-      syn: BRIDGE.SET,
-      ack: null,
-    }).send((message) => {
-      const {
-        _id,
-        ack,
-        flag: { syn },
-      } = message;
-      {
-        if (syn !== BRIDGE.SET)
-          throw new Error(
-            "웹뷰 핸드쉐이크 메시지의 syn 값이 올바르지 않습니다. syn 값은 1이어야 합니다.",
-          );
-        if (ack === null)
-          throw new Error(
-            "웹뷰 핸드쉐이크 메시지의 ack 값이 null입니다. 올바른 ack 값을 포함해야 합니다.",
-          );
-      }
-      setIsReady(true);
-
-      Bridge.createMessage({
-        ack: _id,
-        syn: BRIDGE.RESET,
-      }).send();
-    });
-  }, [Bridge, isReady]);
+  const { isReady } = useHandshake({
+    handshakeInterval,
+    maxHandshakeRetry,
+    onHandshakeError,
+  });
 
   // 웹뷰의 응답을 처리하는 로직. 앱으로부터 요청을 받았을 때 실행된다.
   useEffect(() => {
@@ -118,11 +98,6 @@ export default function BridgeRequestListener<RequestType, ResponseType>({
       return () => window.removeEventListener("message", handleMessage);
     }
   }, [Bridge, isReady, onRequest, requestValidator, strictMode]);
-
-  // 웹뷰 핸드쉐이크를 위한 로직
-  useEffect(() => {
-    sendHandshakeSynMessage();
-  }, [sendHandshakeSynMessage]);
 
   return null;
 }
