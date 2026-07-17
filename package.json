@@ -1,0 +1,98 @@
+{
+  "name": "@geongyu/react-native-bridge",
+  "version": "0.1.1",
+  "description": "WebView-Native bridge library with TCP-like protocol",
+  "author": "geongyu <geongyu09@gmail.com>",
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
+  "packageManager": "yarn@4.17.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/geongyu09/react-native-bridge.git"
+  },
+  "bugs": {
+    "url": "https://github.com/geongyu09/react-native-bridge/issues"
+  },
+  "homepage": "https://github.com/geongyu09/react-native-bridge#readme",
+  "keywords": [
+    "react-native",
+    "webview",
+    "bridge",
+    "communication",
+    "cross-platform"
+  ],
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "exports": {
+    "./native": {
+      "import": {
+        "types": "./dist/native/index.d.mts",
+        "default": "./dist/native/index.mjs"
+      },
+      "require": {
+        "types": "./dist/native/index.d.ts",
+        "default": "./dist/native/index.js"
+      }
+    },
+    "./web": {
+      "import": {
+        "types": "./dist/web/index.d.mts",
+        "default": "./dist/web/index.mjs"
+      },
+      "require": {
+        "types": "./dist/web/index.d.ts",
+        "default": "./dist/web/index.js"
+      }
+    }
+  },
+  "scripts": {
+    "dev": "tsup --watch",
+    "build": "tsup",
+    "clean": "rm -rf dist",
+    "type-check": "tsc --noEmit",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "prepack": "yarn build"
+  },
+  "peerDependencies": {
+    "react": "*",
+    "react-dom": "*",
+    "react-native": "*",
+    "react-native-webview": "*"
+  },
+  "peerDependenciesMeta": {
+    "react-dom": {
+      "optional": true
+    },
+    "react-native": {
+      "optional": true
+    },
+    "react-native-webview": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "eslint": "^9.0.0",
+    "jiti": "^2.4.0",
+    "prettier": "^3.0.0",
+    "react": "19.1.0",
+    "react-dom": "19.1.0",
+    "react-native": "0.81.4",
+    "react-native-webview": "13.15.0",
+    "tsup": "^8.5.0",
+    "typescript": "^5.1.0",
+    "typescript-eslint": "^8.0.0"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
