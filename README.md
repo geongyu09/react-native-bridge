@@ -744,6 +744,12 @@ interface BridgeEvent {
 
 Handshake가 완료되기 전에 전송된 메시지는 무시됩니다. `onReadyToMessage` 콜백 이후에 메시지를 전송하세요.
 
+어느 단계에서 막혔는지 눈으로 확인하려면 [통신 관찰(Inspector)](#디버깅--통신-관찰-inspector)을 켜세요. `handshake:syn` → `handshake:syn-ack` → `handshake:ack`가 순서대로 찍히는지, 요청이 `request:timeout`으로 끝나는지 바로 보입니다.
+
+```typescript
+enableBridgeDebug();
+```
+
 ### "RWND_BUFFER is already full" 에러
 
 RWindow는 최대 20개의 대기 메시지만 추적할 수 있습니다. 응답을 받지 못한 메시지가 20개 이상 쌓이면 발생합니다.
@@ -753,6 +759,8 @@ RWindow는 최대 20개의 대기 메시지만 추적할 수 있습니다. 응�
 - 응답이 필요 없는 메시지는 콜백 없이 전송
 - 타임아웃 처리 구현
 - 메시지 전송 빈도 조절
+
+어떤 요청이 응답을 못 받고 쌓이는지는 [Inspector](#디버깅--통신-관찰-inspector)의 `request:timeout` 이벤트로 추적할 수 있습니다. `onBridgeEvent`로 무응답 요청을 모아 원인을 좁혀 보세요.
 
 ```typescript
 // 콜백 없이 전송 (RWindow에 등록 안 됨)
