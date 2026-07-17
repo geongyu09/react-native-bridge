@@ -6,6 +6,7 @@ import BRIDGE from "../../constants";
 import getBridge from "../../core";
 import type { WebviewBridgeMessage } from "../../types";
 import Message from "../../core/Message";
+import { inspector } from "../../debug/inspector";
 
 interface BridgeProps<RequestMessage, ResponseMessage> {
   strictMode?: boolean;
@@ -59,14 +60,20 @@ export default function BridgeRequestListener<RequestType, ResponseType>({
 
       const { data } = messageEvent;
       try {
+        const parsed =
+          typeof data === "string"
+            ? (JSON.parse(data) as WebviewBridgeMessage<RequestType>)
+            : (data as WebviewBridgeMessage<RequestType>);
+
+        // 응답(ack!=null)은 core/Message.send에서 이미 관찰되므로 요청만 emit(중복 방지)
+        if (parsed.ack === null) inspector.emit("in", parsed);
+
         const {
           ack,
           _id,
           flag: { syn },
           body,
-        } = typeof data === "string"
-          ? (JSON.parse(data) as WebviewBridgeMessage<RequestType>)
-          : (data as WebviewBridgeMessage<RequestType>);
+        } = parsed;
 
         if (ack !== null)
           throw new Error(

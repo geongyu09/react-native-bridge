@@ -1,6 +1,7 @@
 import WebView from "react-native-webview";
 
 import { WebviewBridgeMessage } from "../types";
+import { inspector } from "../debug/inspector";
 import RWindow from "./RWindow";
 
 class Message<BodyType = unknown> {
@@ -34,6 +35,7 @@ class Message<BodyType = unknown> {
     ref: React.RefObject<WebView<{}> | null>,
     message: WebviewBridgeMessage<ResMessage>,
   ) => {
+    inspector.emit("out", message);
     ref.current?.postMessage(JSON.stringify(message));
   };
 

@@ -1,4 +1,5 @@
 import Bridge from "@native/core/index";
+import { inspector } from "@native/debug/inspector";
 import { WebviewBridgeMessage, WebviewHandshake } from "@native/types";
 import {
   ComponentProps,
@@ -59,6 +60,8 @@ const WebviewWithBridge = <ReqMessage, ResMessage>({
       const reqMessage = JSON.parse(
         event.nativeEvent.data,
       ) as WebviewBridgeMessage<ReqMessage>;
+
+      inspector.emit("in", reqMessage);
 
       const {
         _id,

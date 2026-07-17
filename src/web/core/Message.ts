@@ -1,4 +1,5 @@
 import { WebviewBridgeMessage } from "../types";
+import { inspector } from "../debug/inspector";
 import RWindow from "./RWindow";
 
 class Message<Body> implements WebviewBridgeMessage<Body> {
@@ -37,6 +38,7 @@ class Message<Body> implements WebviewBridgeMessage<Body> {
   private getRandomId = () => Date.now() * Math.random() + "";
 
   public static sendWebviewMessage = (message: unknown) => {
+    inspector.emit("out", message as WebviewBridgeMessage);
     const stringifiedMessage = JSON.stringify(message);
     window.ReactNativeWebView?.postMessage(stringifiedMessage);
   };
@@ -66,6 +68,7 @@ class Message<Body> implements WebviewBridgeMessage<Body> {
           : messageEvent.data;
 
       if (resMessage.ack === this._id) {
+        inspector.emit("in", resMessage as WebviewBridgeMessage);
         const listeners = this.R_WND.popCallbacksById(this._id);
         listeners.forEach((listener) => listener(resMessage));
 
