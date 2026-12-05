@@ -1,19 +1,11 @@
-import Bridge from "@native/core/index";
-import { inspector } from "@native/debug/inspector";
-import { WebviewBridgeMessage, WebviewHandshake } from "@native/types";
-import {
-  ComponentProps,
-  Ref,
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-} from "react";
+import { getConnection } from "@native/core/index";
+import { ComponentProps, Ref, useEffect, useRef, useState } from "react";
 import WebView from "react-native-webview";
-import type { WebViewMessageEvent } from "react-native-webview/lib/WebViewTypes";
 
-interface WebViewWithBridgeProps<ReqMessage, ResMessage>
-  extends Omit<ComponentProps<typeof WebView>, "onMessage"> {
+interface WebViewWithBridgeProps<ReqMessage, ResMessage> extends Omit<
+  ComponentProps<typeof WebView>,
+  "onMessage"
+> {
   onBridgeMessage?:
     | ((reqMessage: ReqMessage) => ResMessage | void)
     | ((reqMessage: ReqMessage) => Promise<ResMessage | void>);
@@ -34,135 +26,47 @@ const WebviewWithBridge = <ReqMessage, ResMessage>({
   const [isReady, setIsReady] = useState(false);
   const internalRef = useRef<WebView>(null);
   const webViewRef = ref ? (ref as React.RefObject<WebView>) : internalRef;
+  const connection = getConnection(webViewRef);
 
   useEffect(() => {
     if (isReady) onReadyToMessage?.();
-    // Bridge.clear();
   }, [isReady, onReadyToMessage]);
 
-  const handleMissingResponse = useCallback(
-    (body: any, strictMode: boolean) => {
-      const errorMessage =
-        "전달받은 브리지에 대한 응답이 없습니다. onBridgeMessage를 확인해주세요.\n" +
-        `전달 받은 브리지 : ${JSON.stringify(body)}`;
+  useEffect(() => {
+    const unsubscribe = connection.subscribe((state) =>
+      setIsReady(state === "open"),
+    );
+    setIsReady(connection.isOpen());
+    return unsubscribe;
+  }, [connection]);
 
-      if (strictMode) {
-        throw new Error(errorMessage);
-      } else {
-        console.warn(errorMessage);
-      }
-    },
-    [strictMode],
+  useEffect(
+    () =>
+      connection.onRequest(async (body: ReqMessage) => {
+        middleware?.(body);
+        if (!onBridgeMessage)
+          throw new Error("onBridgeMessage가 등록되지 않았습니다.");
+
+        const response = await onBridgeMessage(body);
+        if (!response) {
+          const errorMessage =
+            "전달받은 브리지에 대한 응답이 없습니다. onBridgeMessage를 확인해주세요.\n" +
+            `전달 받은 브리지 : ${JSON.stringify(body)}`;
+          if (strictMode) throw new Error(errorMessage);
+          console.warn(errorMessage);
+        }
+        return response;
+      }),
+    [connection, onBridgeMessage, middleware, strictMode],
   );
 
-  const handleMessage = useCallback(
-    (event: WebViewMessageEvent) => {
-      const reqMessage = JSON.parse(
-        event.nativeEvent.data,
-      ) as WebviewBridgeMessage<ReqMessage>;
-
-      inspector.emit("in", reqMessage);
-
-      const {
-        _id,
-        ack,
-        flag: { syn },
-        body,
-      } = reqMessage;
-
-      if (ack) Bridge.renderCallback(ack, reqMessage);
-
-      // handshake
-      // 웹으로부터 handshake sync 메시지 수신
-      if (!isReady) {
-        if (!isReady && syn === 1 && ack === null) {
-          // 웹에서 syn을 보냈을 때, syn/ack을 보내준다.
-          Bridge.createMessage(webViewRef, {
-            syn: 1,
-            ack: _id,
-          }).send<WebviewHandshake>(({ ack, flag: { syn } }) => {
-            if (!isReady && syn === 0 && ack !== null) {
-              // console.log(
-              //   `[${new Date().getHours()}:${new Date().getMinutes()}:${new Date().getSeconds()}]handshake end`,
-              // );
-              setIsReady(true);
-              return;
-            }
-          });
-          return;
-        }
-      }
-
-      if (!isReady) return;
-
-      // body가 있는 일반 요청 메시지 처리
-      if (!body) return;
-
-      //TODO: middleware는 응답을 완전히 처리하지 않도록 하거나, return값이 있다면 낚아채는 식으로 변경 필요
-      middleware?.(body);
-
-      // normal message
-      if (onBridgeMessage) {
-        const resMessage = onBridgeMessage(body);
-
-        // onBridgeMessage가 Promise를 반환하는 경우
-        if (resMessage instanceof Promise) {
-          resMessage
-            .then((response) => {
-              if (!response) {
-                if (strictMode)
-                  throw new Error(
-                    "전달받은 브리지에 대한 응답이 없습니다. onBridgeMessage를 확인해주세요.\n" +
-                      `전달 받은 브리지 : ${JSON.stringify(body)}`,
-                  );
-                else
-                  console.warn(
-                    "전달받은 브리지에 대한 응답이 없습니다. onBridgeMessage를 확인해주세요.\n" +
-                      `전달 받은 브리지 : ${JSON.stringify(body)}`,
-                  );
-              }
-              Bridge.createMessage(webViewRef, {
-                ack: _id,
-                body: response,
-              }).send();
-            })
-            .catch((error) => {
-              console.error("Error in onBridgeMessage:", error);
-            });
-          return;
-        } else {
-          // onBridgeMessage가 일반 값을 반환하는 경우
-          if (!resMessage) {
-            if (strictMode)
-              throw new Error(
-                "전달받은 브리지에 대한 응답이 없습니다. onBridgeMessage를 확인해주세요.\n" +
-                  `전달 받은 브리지 : ${JSON.stringify(body)}`,
-              );
-            else
-              console.warn(
-                "전달받은 브리지에 대한 응답이 없습니다. onBridgeMessage를 확인해주세요.\n" +
-                  `전달 받은 브리지 : ${JSON.stringify(body)}`,
-              );
-          }
-          Bridge.createMessage(webViewRef, {
-            ack: _id,
-            body: resMessage,
-          }).send();
-        }
-
-        if (!resMessage) {
-          handleMissingResponse(body, strictMode);
-          Bridge.createMessage(webViewRef, {
-            ack: _id,
-            body: resMessage,
-          }).send();
-        }
-      }
-    },
-    [onBridgeMessage, middleware, isReady],
+  return (
+    <WebView
+      ref={webViewRef}
+      onMessage={(event) => connection.receive(event.nativeEvent.data)}
+      {...props}
+    />
   );
-
-  return <WebView ref={webViewRef} onMessage={handleMessage} {...props} />;
 };
 
 export default WebviewWithBridge;
