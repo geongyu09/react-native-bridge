@@ -25,12 +25,14 @@ class RWindow {
     this.RWND_BUFFER.delete(id);
 
     const callbacks = this.callbackBuffer.get(id);
+    this.callbackBuffer.delete(id);
 
     return callbacks ?? [];
   }
 
   public clear() {
     this.RWND_BUFFER.clear();
+    this.callbackBuffer.clear();
   }
 
   public addListener<ResMessageType>(
