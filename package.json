@@ -1,6 +1,6 @@
 {
   "name": "@geongyu/react-native-bridge",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "WebView-Native bridge library with TCP-like protocol",
   "author": "geongyu <geongyu09@gmail.com>",
   "license": "MIT",
