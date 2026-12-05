@@ -55,6 +55,7 @@
     "build": "tsup",
     "clean": "rm -rf dist",
     "type-check": "tsc --noEmit",
+    "test": "node --experimental-strip-types --test \"test/**/*.test.mjs\"",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "format": "prettier --write .",
