@@ -25,7 +25,7 @@ Bridge는 React Native 앱과 웹뷰 간의 안정적이고 타입 안전한 양
 
 - **요청-응답 패턴**: 메시지 전송 시 콜백을 등록하여 응답을 비동기로 받을 수 있습니다
 - **타입 안전성**: TypeScript 제네릭을 활용한 완전한 타입 체크를 제공합니다
-- **메시지 손실 방지**: 3-way Handshake를 통해 웹뷰 준비 상태를 확인하고 안전하게 통신합니다
+- 3-way Handshake로 연결을 준비하고, 양쪽이 새 버전이면 요청과 응답의 수신을 확인해 필요한 경우 재전송합니다.
 - **플랫폼 독립성**: iOS/Android 자동 감지 및 동일한 API 제공
 - **에러 핸들링**: Strict mode와 Validator를 통한 견고한 에러 처리
 - **통신 관찰(Inspector)**: 런타임 토글 한 줄로 브리지 트래픽·RTT·타임아웃을 콘솔이나 커스텀 싱크로 관찰 (평상시 오버헤드 0)
@@ -37,33 +37,43 @@ Bridge는 React Native 앱과 웹뷰 간의 안정적이고 타입 안전한 양
 React Native 앱에서 웹뷰로 메시지를 전송하고 응답을 받습니다.
 
 ```typescript
-import { usePostMessageBridge } from '@geongyu/react-native-bridge/native';
+import { useState } from 'react';
+import { Button, View } from 'react-native';
+import {
+  usePostMessageBridge,
+  WebviewWithBridge,
+} from '@geongyu/react-native-bridge/native';
 
 function MapScreen() {
   const { ref, postMessage } = usePostMessageBridge();
+  const [hasConnected, setHasConnected] = useState(false);
 
   const requestLocation = () => {
     postMessage({
       message: { type: 'getCurrentLocation' },
       onResponse: (response) => {
         console.log('위치:', response);
+      },
+      onError: (error) => {
+        console.error('에러:', error);
       }
     });
   };
 
   return (
     <View>
-      <WebView
+      <WebviewWithBridge
         ref={ref}
         source={{ uri: 'https://web.sangyeol.com' }}
+        onReadyToMessage={() => setHasConnected(true)}
       />
-      <Button title="위치 요청" onPress={requestLocation} />
+      <Button title="위치 요청" onPress={requestLocation} disabled={!hasConnected} />
     </View>
   );
 }
 ```
 
-또는 `WebviewWithBridge` 컴포넌트를 사용:
+`WebviewWithBridge`의 `onBridgeMessage`에서 웹의 요청을 받고 응답을 반환합니다.
 
 ```typescript
 import { WebviewWithBridge } from '@geongyu/react-native-bridge/native';
@@ -96,7 +106,7 @@ Next.js 웹 앱에서 네이티브로 메시지를 전송하고 응답을 받습
 import { useBridge } from '@geongyu/react-native-bridge/web';
 
 function MapPage() {
-  const { request } = useBridge();
+  const { request, isReady } = useBridge();
 
   const openCamera = () => {
     request({
@@ -111,14 +121,14 @@ function MapPage() {
   };
 
   return (
-    <button onClick={openCamera}>
+    <button onClick={openCamera} disabled={!isReady}>
       카메라 열기
     </button>
   );
 }
 ```
 
-웹 앱의 루트 레이아웃에서 네이티브 요청 수신:
+네이티브의 요청을 받으려면 웹 앱의 루트 레이아웃에 `BridgeRequestListener`를 한 번 마운트합니다.
 
 ```typescript
 // app/layout.tsx
@@ -131,7 +141,7 @@ export default function RootLayout({ children }) {
         <BridgeRequestListener
           onRequest={(message) => {
             if (message.type === 'getCurrentLocation') {
-              const position = await getCurrentPosition();
+              const position = getCachedPosition();
               return { lat: position.lat, lng: position.lng };
             }
           }}
@@ -165,7 +175,13 @@ export default function RootLayout({ children }) {
 }
 ```
 
+**PostMessageProps**
+
+`postMessage({ message, onResponse, onError, timeout })`으로 요청을 보냅니다. `onError?: (error: Error) => void`로 브리지 에러를 받고, `timeout?: number`로 응답 기한(ms)을 지정합니다. 응답 기한을 생략하면 기한을 두지 않습니다.
+
 **사용 예시**
+
+`onReadyToMessage`가 호출된 뒤에 `postMessage`를 실행합니다.
 
 ```typescript
 interface LocationRequest {
@@ -187,6 +203,9 @@ postMessage({
   onResponse: (res) => {
     console.log(res.lat, res.lng); // 타입 안전
   },
+  onError: (error) => {
+    console.error(error);
+  },
 });
 ```
 
@@ -198,18 +217,18 @@ postMessage({
 
 ```typescript
 interface WebViewWithBridgeProps<ReqMessage, ResMessage> {
-  // 웹으로부터 메시지를 받았을 때 실행될 핸들러
+  // 웹으로부터 요청을 받았을 때 실행될 핸들러
   onBridgeMessage?: (
     reqMessage: ReqMessage
   ) => ResMessage | Promise<ResMessage> | void;
 
-  // Handshake 완료 후 실행될 콜백
+  // Handshake가 완료될 때마다 실행될 콜백
   onReadyToMessage?: () => void;
 
   // 메시지 수신 시 실행될 미들웨어
   middleware?: (message: ReqMessage) => void;
 
-  // 응답이 없을 때 에러를 던질지 여부 (기본값: true)
+  // 빈 응답을 에러로 처리할지 여부 (기본값은 true)
   strictMode?: boolean;
 
   // WebView의 ref
@@ -219,6 +238,8 @@ interface WebViewWithBridgeProps<ReqMessage, ResMessage> {
   ...WebViewProps
 }
 ```
+
+`onBridgeMessage`는 웹의 요청을 받았을 때 실행합니다. 웹에서 body가 있는 응답을 보내면 요청에 등록한 `onResponse`에서 해당 응답을 받습니다.
 
 **사용 예시**
 
@@ -257,8 +278,11 @@ interface WebViewWithBridgeProps<ReqMessage, ResMessage> {
 ```typescript
 {
   request: (props: RequestProps<ReqBody, ResBody>) => void;
+  isReady: boolean;
 }
 ```
+
+`isReady`는 핸드셰이크가 완료되면 `true`가 됩니다. 연결이 준비되기 전에 호출한 `request`는 메시지를 보내지 않고 `NOT_CONNECTED`로 끝납니다.
 
 **RequestProps**
 
@@ -267,8 +291,11 @@ interface RequestProps<ReqBody, ResBody> {
   requestMessage: ReqBody;
   responseCallback?: (resMessage: ResBody) => void;
   onErrorCallback?: (error: Error) => void;
+  timeout?: number;
 }
 ```
+
+`responseCallback`은 응답 body가 `0`, `false`, `""`일 때도 호출합니다. body가 `null`이나 `undefined`이면 호출하지 않습니다.
 
 **사용 예시**
 
@@ -286,25 +313,31 @@ interface CameraResponse {
   height: number;
 }
 
-const { request } = useBridge<CameraRequest, CameraResponse>();
+const { request, isReady } = useBridge<CameraRequest, CameraResponse>();
 
-request({
-  requestMessage: {
-    type: "openCamera",
-    options: { quality: 0.8 },
-  },
-  responseCallback: (res) => {
-    console.log(res.uri); // 타입 안전
-  },
-  onErrorCallback: (err) => {
-    console.error(err);
-  },
-});
+function openCamera() {
+  if (!isReady) return;
+
+  request({
+    requestMessage: {
+      type: "openCamera",
+      options: { quality: 0.8 },
+    },
+    responseCallback: (res) => {
+      console.log(res.uri); // 타입 안전
+    },
+    onErrorCallback: (err) => {
+      console.error(err);
+    },
+  });
+}
 ```
 
 #### `<BridgeRequestListener />`
 
 네이티브로부터의 요청을 수신하는 컴포넌트입니다.
+
+한 번에 하나만 마운트합니다. 여러 개를 마운트하면 마지막으로 마운트한 리스너만 요청을 처리합니다.
 
 **Props**
 
@@ -349,72 +382,90 @@ interface BridgeRequestListenerProps<RequestType, ResponseType> {
 />
 ```
 
+### 응답 기한 `timeout`과 에러 코드
+
+웹의 `request`와 앱의 `postMessage`에 전달하는 `timeout`은 요청을 보낸 때부터 응답이 도착할 때까지의 기한(ms)입니다. 기한이 지나면 `RESPONSE_TIMEOUT`으로 끝나며, 옵션을 생략하면 기한을 두지 않습니다. 기한에는 상대의 처리 시간과 사용자 입력을 기다리는 시간이 포함되므로, 이미지 선택이나 권한 요청에는 넉넉하게 지정하거나 생략합니다. 기한이 지난 뒤 도착한 응답은 버리며 상대에서 진행 중인 동작은 계속됩니다.
+
+웹의 `onErrorCallback`과 앱의 `onError`는 브리지 에러가 발생하면 `BridgeError`를 받습니다. `error.code`로 원인을 구분할 수 있으며, `BridgeError`와 `BridgeErrorCode`는 `/web`과 `/native`에서 모두 내보냅니다.
+
+| `error.code` | 의미 | 다시 요청해도 되는가 |
+| --- | --- | --- |
+| `NOT_CONNECTED` | 핸드셰이크가 끝나기 전에 요청했습니다. 메시지는 전송되지 않았습니다. | `isReady`가 `true`가 된 뒤 보냅니다. 앱에서는 `onReadyToMessage`로 연결이 준비된 시점을 확인합니다. |
+| `DELIVERY_FAILED` | 세 번 보냈지만 수신 확인을 받지 못했습니다. | 대체로 다시 요청할 수 있습니다. 상대가 3초 넘게 멈췄다가 뒤늦게 처리했을 수 있습니다. |
+| `RESPONSE_TIMEOUT` | 상대가 요청을 받았지만 기한 안에 응답을 받지 못해 처리 결과를 알 수 없습니다. | 결제처럼 한 번만 실행해야 하는 요청은 상태를 먼저 조회합니다. |
+| `CONNECTION_CLOSED` | 페이지를 다시 로드하는 등의 이유로 응답을 기다리는 중에 연결이 종료됐습니다. | 새 연결이 준비된 뒤에 다시 보낼지 판단합니다. |
+| `HANDLER_ERROR` | 상대의 요청 핸들러가 실패했습니다. `error.message`에서 상대가 보낸 메시지를 확인할 수 있습니다. | 핸들러가 실패한 원인에 따라 판단합니다. |
+
+웹에서 `onErrorCallback`을 생략하면 `console.warn`으로 에러를 출력합니다. `responseCallback`이 예외를 던지면 `onErrorCallback`에 일반 `Error`를 전달합니다.
+
+### 연결과 대기 요청 조회 `getBridgeSnapshot()`
+
+응답이 오지 않을 때 웹에서는 `getBridgeSnapshot()`을, 앱에서는 해당 WebView의 ref를 넘겨 `getBridgeSnapshot(ref)`를 호출합니다. 각 함수는 해당 환경의 엔트리(`/web` 또는 `/native`)에서 가져옵니다.
+
+반환값의 형태는 `{ side, state, peerVersion, pending: [{ id, kind, attempts, delivered, ageMs }], seenSize }`입니다.
+
+- `side`, `state`, `peerVersion`으로 조회한 쪽, 현재 연결 상태, 상대 프로토콜 버전을 확인합니다.
+- `pending`에서 메시지 ID와 종류(`id`, `kind`), 전송 횟수(`attempts`), 수신 확인 여부(`delivered`), 대기 시간(`ageMs`)을 확인합니다.
+- `seenSize`는 중복 수신을 판별하기 위해 기억하는 메시지 ID의 개수입니다.
+
 ## 아키텍처
 
 ### TCP 3-way Handshake
 
-Bridge는 TCP의 3-way Handshake 프로토콜을 모방하여 안정적인 통신 연결을 보장합니다.
+웹이 SYN을 보내면 앱이 SYN-ACK으로 응답하고 웹이 최종 ACK를 보냅니다. 양쪽이 새 버전이면 SYN과 SYN-ACK에 `v: 2`를 담습니다.
 
 ```
-Web                           Native
- │                              │
- ├─ SYN ───────────────────────>│  1. 웹이 연결 요청
- │  { syn: 1, ack: null }       │
- │                              │
- │<────────────────────── SYN-ACK  2. 네이티브가 수신 확인 및 응답
- │  { syn: 1, ack: webId }      │
- │                              │
- ├─ ACK ───────────────────────>│  3. 웹이 최종 확인
- │  { syn: 0, ack: nativeId }   │
- │                              │
- ✓ 연결 완료                    ✓ 연결 완료
+Web                       Native
+ │         SYN              │  { _id: webId, ack: null, flag: { syn: 1 }, v: 2 }
+ ├─────────────────────────>│
+ │         SYN-ACK          │  { _id: nativeId, ack: webId, flag: { syn: 1 }, v: 2 }
+ │<─────────────────────────┤
+ │         ACK              │  { _id: finalId, ack: nativeId, flag: { syn: 0 } }
+ ├─────────────────────────>│
+ ✓ 연결 완료                ✓ 연결 완료
 ```
+
+웹은 SYN을 재시도할 때 같은 `_id`를 사용합니다. 최종 ACK가 유실되면 앱은 웹의 첫 요청을 받았을 때 연결이 완료된 것으로 처리합니다. 웹 페이지를 다시 로드하면 웹은 새 `_id`로 SYN을 보냅니다. 앱은 이전 연결의 대기 요청을 `CONNECTION_CLOSED`로 끝내고 새 핸드셰이크를 시작합니다. 새 연결이 준비되면 `onReadyToMessage`를 다시 호출합니다.
+
+핸드셰이크 상태는 연결 단위로 관리합니다. 여러 컴포넌트에서 `useBridge`를 사용하고 `BridgeRequestListener`를 함께 마운트해도 연결당 핸드셰이크는 한 번만 진행합니다. 연결이 준비된 뒤 마운트한 컴포넌트에서도 `isReady`는 처음부터 `true`입니다. 앱에서는 WebView ref마다 별도의 연결을 관리합니다.
+
+상대의 SYN 또는 SYN-ACK에 `v`가 없으면 구버전(v0.2.x) 방식으로 통신합니다. 수신 확인, 재전송, 에러 응답은 양쪽이 모두 새 버전일 때 사용합니다.
 
 ### 메시지 구조
 
-모든 메시지는 다음 구조를 따릅니다:
+모든 메시지는 같은 형식을 사용하며, 메시지 종류에 따라 선택 필드를 채웁니다.
 
 ```typescript
 interface WebviewBridgeMessage<Body> {
   _id: string; // 메시지 고유 ID (랜덤 생성)
-  ack: string | null; // 응답 대상 메시지 ID (응답일 경우)
+  ack: string | null; // 응답이나 수신 확인이 가리키는 메시지 ID
   flag: {
     syn: 0 | 1; // SYN 플래그 (1=SET, 0=RESET)
+    ack?: 1; // 수신 확인 전용 메시지에 설정
   };
   body?: Body; // 실제 전달 데이터
+  error?: { message: string }; // 요청 핸들러가 실패했을 때 에러 응답에 포함
+  v?: 2; // SYN과 SYN-ACK에 담는 프로토콜 버전
 }
 ```
 
-### RWindow (Receive Window)
+수신 확인 전용 메시지는 `flag.ack`가 `1`이며, 최상위 `ack`에 방금 받은 메시지의 `_id`를 담습니다.
 
-RWindow는 TCP의 Receive Window를 모방한 콜백 관리 시스템입니다.
+### 신뢰 전송(수신 확인과 재전송)
 
-- 최대 20개의 대기 중인 메시지 추적
-- 메시지 ID별 콜백 함수 저장
-- 응답 수신 시 해당 콜백 실행 후 자동 정리
+요청이나 응답을 받으면 즉시 수신 확인을 보냅니다. SYN, SYN-ACK, 최종 ACK와 수신 확인 메시지에는 별도의 수신 확인을 보내지 않습니다.
 
-```typescript
-// Native에서 메시지 전송
-const message = bridge.createMessage({ body: data });
-message.send((response) => {
-  // 콜백이 RWindow에 등록됨
-  console.log(response);
-});
+보낸 쪽은 1초 안에 수신 확인이 없으면 같은 `_id`로 다시 보냅니다. 최초 전송을 포함해 1초 간격으로 총 세 번 보내며, 첫 전송부터 3초가 지날 때까지 수신 확인이 없으면 `DELIVERY_FAILED`로 끝납니다. 받은 쪽은 `_id`를 10초 동안 기억합니다. 같은 `_id`의 메시지가 다시 오면 수신 확인을 다시 보내고 핸들러 실행은 건너뜁니다.
 
-// 웹에서 응답 전송
-bridge
-  .createMessage({
-    ack: messageId, // RWindow에서 콜백을 찾아 실행
-    body: responseData,
-  })
-  .send();
-```
+요청 핸들러가 예외를 던지거나 반환한 Promise가 거부되면 에러 응답을 보냅니다. 등록된 핸들러가 없을 때도 에러 응답을 보내며, 요청한 쪽은 에러 응답이 도착하는 즉시 `HANDLER_ERROR`를 받습니다.
+
+대기 중인 요청은 응답이나 에러 응답을 받거나, 전달에 실패하거나, 응답 기한이 지나거나, 연결이 종료되면 대기 목록에서 정리합니다. 상대가 구버전이고 `timeout`을 생략했다면 응답이 올 때까지 대기합니다.
 
 ## 고급 사용법
 
 ### TypeScript 제네릭 활용
 
-완전한 타입 안전성을 위해 메시지 타입을 명시하세요:
+완전한 타입 안전성을 위해 메시지 타입을 명시하세요. 아래 예시의 요청은 연결이 준비된 뒤에 보냅니다.
 
 ```typescript
 // 메시지 타입 정의
@@ -459,25 +510,24 @@ Strict mode는 응답이 없을 때의 동작을 제어합니다.
 
 **Native (WebviewWithBridge)**
 
+`strictMode`의 기본값은 `true`입니다. 핸들러가 빈 값을 반환하면 브리지 내부에서 에러를 처리합니다. `console.error`로 출력한 뒤 상대에게 에러 응답을 보냅니다. `strictMode={false}`에서는 빈 값을 반환해도 응답을 한 번만 보냅니다.
+
 ```typescript
-// strictMode: true (기본값) - 에러 throw
+// strictMode가 true일 때는 응답을 반환합니다.
 <WebviewWithBridge
   strictMode={true}
   onBridgeMessage={(message) => {
-    // 응답을 반드시 반환해야 함
     return { success: true };
   }}
 />
 
-// strictMode: false - 경고만 출력
+// strictMode가 false일 때는 빈 응답을 보낼 수 있습니다.
 <WebviewWithBridge
   strictMode={false}
   onBridgeMessage={(message) => {
-    // 응답 없어도 에러 발생 안 함 (콘솔 경고만)
     if (message.type === 'ping') {
       return { pong: true };
     }
-    // undefined 반환 시 경고만
   }}
 />
 ```
@@ -619,18 +669,20 @@ if (process.env.NODE_ENV !== 'production') {
 disableBridgeDebug();
 ```
 
-콘솔에 방향(→ 송신 / ← 수신)·종류(kind)·RTT·body가 출력됩니다:
+콘솔에서 메시지 방향(→ 송신, ← 수신)과 이벤트 종류를 확인할 수 있습니다. 이벤트에 따라 RTT, body, 재전송 횟수 정보도 표시합니다.
 
 ```
 → [web] handshake:syn #a1b2
 ← [web] handshake:syn-ack #s3c4 (rtt 12ms)
 → [web] handshake:ack #b5d6
-→ [web] request #c7e8 { type: 'getLocation' }
-← [web] response #r9f0 (rtt 34ms) { lat: 37.5, lng: 127 }
-→ [web] request:timeout #d1a2 (rtt 1000ms) { type: 'openCamera' }   ← 무응답 감지
+→ [web] request #C { type: 'pay' }
+→ [web] retransmit #C (attempt 2)
+← [web] ack #C (rtt 1012ms)
+→ [web] request:timeout #C (rtt 30000ms)
+← [web] late #R
 ```
 
-### 옵션 — 커스텀 싱크 / body 마스킹 / 타임아웃
+### 옵션 — 커스텀 싱크와 body 마스킹
 
 `enableBridgeDebug(options)`로 세부 동작을 조절합니다.
 
@@ -640,8 +692,6 @@ interface BridgeDebugOptions {
   logger?: (event: BridgeEvent) => void;
   // 민감한 body를 로깅 전에 마스킹
   redactBody?: (body: unknown, event: BridgeEvent) => unknown;
-  // 응답이 오지 않는 요청을 감지할 시간(ms). 0이면 비활성화. 기본 1000
-  timeoutMs?: number;
 }
 ```
 
@@ -668,12 +718,7 @@ enableBridgeDebug({
 });
 ```
 
-**타임아웃 감지** — 지정 시간 내 응답이 없으면 `request:timeout` 이벤트가 발화합니다.
-
-```typescript
-enableBridgeDebug({ timeoutMs: 3000 }); // 3초 내 무응답이면 경고
-enableBridgeDebug({ timeoutMs: 0 });    // 타임아웃 감지 비활성화
-```
+브리지가 요청의 `timeout`을 기준으로 응답 기한 만료를 판정하고 `request:timeout` 이벤트를 보냅니다. 기존 `enableBridgeDebug({ timeoutMs })` 옵션에 값을 넘겨도 무시합니다.
 
 ### 저수준 이벤트 구독 — `onBridgeEvent()`
 
@@ -702,7 +747,7 @@ unsubscribe();
 
 ### BridgeEvent 모델
 
-구독 콜백과 커스텀 `logger`가 받는 이벤트 형태입니다. 원시 와이어 포맷(`{ _id, ack, flag, body }`)을 요청↔응답 상관으로 승격해 의미 있는 이벤트로 만든 것입니다.
+구독 콜백과 커스텀 `logger`가 받는 메시지 이벤트의 필드입니다. `raw`에는 메시지 원본(`{ _id, ack, flag: { syn, ack? }, body?, error?, v? }`)이 담깁니다.
 
 ```typescript
 interface BridgeEvent {
@@ -710,11 +755,11 @@ interface BridgeEvent {
   direction: 'out' | 'in';   // out=이 쪽에서 보냄, in=이 쪽에서 받음
   kind: BridgeEventKind;     // 아래 표 참조
   id: string;                // 메시지 고유 id (_id)
-  ack: string | null;        // 응답 대상 요청의 _id (요청이면 null)
+  ack: string | null;        // 응답이나 수신 확인이 가리키는 메시지 _id
   syn: 0 | 1;                // 핸드셰이크 SYN 플래그
   body?: unknown;            // 실제 페이로드
   at: number;                // 타임스탬프(ms)
-  rttMs?: number;            // 응답/타임아웃에만: 대응 요청 이후 경과 시간(ms)
+  rttMs?: number;            // 이벤트에 해당하는 왕복 시간 또는 경과 시간(ms)
   raw: WebviewBridgeMessage; // 원본 메시지 전체
 }
 ```
@@ -724,14 +769,22 @@ interface BridgeEvent {
 | `handshake:syn` / `handshake:syn-ack` / `handshake:ack` | 3-way Handshake의 각 단계 |
 | `request` | 요청 전송/수신 |
 | `response` | 요청에 대한 응답 (`rttMs` 포함) |
-| `request:timeout` | `timeoutMs` 내 응답이 오지 않은 요청 (`rttMs`는 `timeoutMs`값) |
+| `ack` | 요청 또는 응답의 수신 확인 |
+| `retransmit` | 수신 확인을 받지 못해 재전송합니다. `attempt`는 전송 시도 횟수입니다. |
+| `duplicate` | 같은 `_id`로 받은 중복 메시지를 버립니다. |
+| `late` | 대기 중인 요청과 연결할 수 없는 응답을 버립니다. |
+| `delivery:failed` | 세 번 전송한 뒤에도 수신 확인이 없어 전달 실패로 처리합니다. |
+| `request:timeout` | 요청에 지정한 `timeout`이 지나 브리지가 응답 기한 만료로 처리합니다. |
+| `connection:open` | 연결이 열렸을 때 발생하며 `peerVersion`을 포함합니다. |
+| `connection:close` | 연결이 종료됐을 때 발생하며 `reason`을 포함합니다. |
+| `drop:no-transport` | 전송 수단이 없어 메시지를 보내지 못했습니다. |
+| `drop:not-open` | 연결이 준비되기 전에 받은 요청을 버립니다. |
+| `drop:malformed` | 형식이 올바르지 않은 메시지를 버립니다. |
 | `unknown` | 분류할 수 없는 메시지 |
 
 ## 문제 해결
 
-### 메시지가 전달되지 않아요
-
-**Handshake가 완료되었는지 확인하세요**
+### 메시지를 보내기 전에 연결이 준비됐는지 확인합니다
 
 ```typescript
 // Native
@@ -742,35 +795,19 @@ interface BridgeEvent {
 />
 ```
 
-Handshake가 완료되기 전에 전송된 메시지는 무시됩니다. `onReadyToMessage` 콜백 이후에 메시지를 전송하세요.
+핸드셰이크가 완료되기 전에 보낸 요청은 전송 없이 `NOT_CONNECTED`로 끝납니다. 웹에서는 `isReady`가 `true`일 때, 앱에서는 `onReadyToMessage` 콜백 이후에 요청을 보내세요.
 
-어느 단계에서 막혔는지 눈으로 확인하려면 [통신 관찰(Inspector)](#디버깅--통신-관찰-inspector)을 켜세요. `handshake:syn` → `handshake:syn-ack` → `handshake:ack`가 순서대로 찍히는지, 요청이 `request:timeout`으로 끝나는지 바로 보입니다.
+로그에서 `handshake:syn`, `handshake:syn-ack`, `handshake:ack`가 순서대로 출력되는지 확인하세요. [통신 관찰(Inspector)](#디버깅--통신-관찰-inspector)
 
 ```typescript
 enableBridgeDebug();
 ```
 
-### "RWND_BUFFER is already full" 에러
+### 응답이 없을 때 에러 코드와 대기 요청을 확인합니다
 
-RWindow는 최대 20개의 대기 메시지만 추적할 수 있습니다. 응답을 받지 못한 메시지가 20개 이상 쌓이면 발생합니다.
-
-**해결 방법:**
-
-- 응답이 필요 없는 메시지는 콜백 없이 전송
-- 타임아웃 처리 구현
-- 메시지 전송 빈도 조절
-
-어떤 요청이 응답을 못 받고 쌓이는지는 [Inspector](#디버깅--통신-관찰-inspector)의 `request:timeout` 이벤트로 추적할 수 있습니다. `onBridgeEvent`로 무응답 요청을 모아 원인을 좁혀 보세요.
-
-```typescript
-// 콜백 없이 전송 (RWindow에 등록 안 됨)
-message.send();
-
-// 콜백 있이 전송 (RWindow에 등록됨)
-message.send((response) => {
-  console.log(response);
-});
-```
+1. 웹의 `onErrorCallback` 또는 앱의 `onError`에서 `error.code`를 확인합니다. `NOT_CONNECTED`면 연결이 준비될 때까지 기다리고, `CONNECTION_CLOSED`면 새 연결이 준비됐는지 확인합니다. `DELIVERY_FAILED`면 수신 확인이 오지 않은 경우이고, `RESPONSE_TIMEOUT`이면 응답 기한이 지난 경우입니다. `HANDLER_ERROR`면 `error.message`에서 상대 핸들러의 오류를 확인합니다.
+2. 요청이 아직 대기 중인지 확인하려면 웹에서 `getBridgeSnapshot()`을 호출하고, 앱에서 `getBridgeSnapshot(ref)`를 호출합니다. `state`에서 연결 상태를 확인한 뒤 `peerVersion`에서 상대가 수신 확인을 지원하는 버전인지 확인합니다.
+3. `pending`에서 요청 ID를 찾습니다. 양쪽이 새 버전일 때 `delivered`가 `false`이면 수신 확인을 기다리는 중이므로 `attempts`를 확인합니다. `true`이면 상대가 요청을 받은 상태이므로 `ageMs`와 요청에 지정한 `timeout`을 확인합니다. 요청이 목록에 없으면 에러 콜백과 디버그 이벤트에서 종료 원인을 확인합니다. [통신 관찰(Inspector)](#디버깅--통신-관찰-inspector)
 
 ### 타입 에러가 발생해요
 
@@ -806,7 +843,7 @@ Android는 `document.addEventListener('message')`를 사용하고, iOS는 `windo
 
 ### 응답이 없는데 에러가 발생해요
 
-Strict mode를 비활성화하거나, 모든 경우에 응답을 반환하세요:
+앱의 `strictMode`가 `true`이면 핸들러가 빈 값을 반환할 때 콘솔에 에러를 출력하고 상대에게 에러 응답을 보냅니다. 빈 응답을 허용하려면 `strictMode={false}`를 지정하고, 값이 필요하면 모든 분기에서 응답을 반환하세요.
 
 ```typescript
 // 옵션 1: Strict mode 비활성화
@@ -827,10 +864,11 @@ Strict mode를 비활성화하거나, 모든 경우에 응답을 반환하세요
 
 ## 알려진 제한사항
 
-- **최대 대기 메시지**: RWindow는 최대 20개의 미응답 메시지를 추적합니다
 - **Handshake 필수**: 웹뷰가 로드되고 Handshake가 완료되어야 통신 가능합니다
 - **JSON 직렬화**: 모든 메시지는 JSON으로 직렬화되므로, 함수나 Symbol은 전달할 수 없습니다
-- **단일 WebView**: 하나의 Bridge 인스턴스는 하나의 WebView와만 통신합니다
+- `DELIVERY_FAILED`나 `RESPONSE_TIMEOUT`이 발생해도 상대가 요청을 실행했을 수 있습니다. 한 번만 실행해야 하는 동작은 호출하는 쪽에서 상태를 조회하거나 멱등 키를 사용하세요.
+- 중복 실행 방지는 같은 `_id`의 메시지를 처음 받은 뒤 10초 동안 보장합니다.
+- 새 웹과 구버전 앱을 사용하면 웹 페이지를 다시 로드한 뒤 핸드셰이크가 되지 않는 구버전 앱의 문제가 계속 발생합니다.
 
 ## 라이선스
 
